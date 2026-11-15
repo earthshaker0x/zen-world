@@ -4,16 +4,15 @@ import {
   Award,
   Bell,
   CheckCircle2,
-  Droplets,
-  Globe,
   Lock,
   LogIn,
   LogOut,
   Mic,
   MicOff,
+  MessageCircle,
   PhoneCall,
   PhoneOff,
-  Send,
+  Droplets,
   Sparkles,
   User as UserIcon,
   X,
@@ -23,10 +22,7 @@ import { evaluateDaoXingRealm } from '../data/morningPractice';
 import {
   AchievementCategory,
   AchievementTier,
-  ChatMessage,
   PracticeLogEntry,
-  Season,
-  Weather,
 } from '../types/zen';
 import {
   FirestoreSessionSummary,
@@ -35,13 +31,11 @@ import {
 
 interface ZenMasterDrawerProps {
   open: boolean;
-  initialTab?: 'chat' | 'live' | 'archive';
+  initialTab?: 'live' | 'archive';
   onClose: () => void;
+  onStartInWorldEncounter?: () => void;
   dharmaName: string;
   onChangeDharmaName: (name: string) => void;
-  season: Season;
-  solarHour: number;
-  weather: Weather;
   woodfishCount: number;
   meditatedSeconds: number;
   daoXing: number;
@@ -55,12 +49,6 @@ interface ZenMasterDrawerProps {
   onSignOut: () => Promise<void>;
   onSaveJournalEntry: (reflection: string) => Promise<void>;
 }
-
-const CHAT_QUICK_PROMPTS = [
-  '最近工作压力大总失眠，师父有何安心之法？',
-  '帮我检索中国现实中适合周末静修的清幽古刹',
-  '如何在日常通勤里练习正念呼吸？',
-];
 
 function floatTo16BitPCMBase64(input: Float32Array, inputSampleRate: number): string {
   const targetRate = 16000;
@@ -96,13 +84,11 @@ function base64PCM24kToFloat32(b64: string): Float32Array {
 
 export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
   open,
-  initialTab = 'chat',
+  initialTab = 'live',
   onClose,
+  onStartInWorldEncounter,
   dharmaName,
   onChangeDharmaName,
-  season,
-  solarHour,
-  weather,
   woodfishCount,
   meditatedSeconds,
   daoXing,
@@ -116,48 +102,27 @@ export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
   onSignOut,
   onSaveJournalEntry,
 }) => {
-  const [tab, setTab] = useState<'chat' | 'live' | 'archive'>(initialTab);
+  const [tab, setTab] = useState<'live' | 'archive'>(initialTab);
 
   // Sync external initial tab changes when opening
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
 
-  // ---- Tab 1: AI Chat + Google Search Grounding + Transcribe ----
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'model',
-      text: '阿弥陀佛。山风正好，客僧远道而来，不妨坐下饮半盏粗茶。心中有何烦忧、禅理疑惑，或想寻访尘世清幽之地，皆可畅谈。',
-    },
-  ]);
-  const [chatInput, setChatInput] = useState('');
-  const [chatBusy, setChatBusy] = useState(false);
-  const [useSearch, setUseSearch] = useState(false);
-  const [fastMode, setFastMode] = useState(false);
-  const [chatError, setChatError] = useState('');
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    chatScrollRef.current?.scrollTo({
-      top: chatScrollRef.current.scrollHeight,
-      behavior: 'smooth',
-    });
-  }, [messages, chatBusy]);
-
-  // Microphone recording for gemini-3.5-transcribe (shared helper for Chat & Journal)
-  const [transcribingTarget, setTranscribingTarget] = useState<'chat' | 'journal' | null>(null);
+  // Microphone recording for gemini-3.5-transcribe (Voice Journal)
+  const [transcribingTarget, setTranscribingTarget] = useState<'journal' | null>(null);
+  const [dictateError, setDictateError] = useState('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
 
-  const toggleDictation = async (target: 'chat' | 'journal') => {
+  const toggleDictation = async () => {
     if (transcribingTarget) {
       mediaRecorderRef.current?.stop();
       return;
     }
 
     try {
-      setChatError('');
+      setDictateError('');
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
       const recorder = new MediaRecorder(stream, { mimeType });
@@ -189,75 +154,18 @@ export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
           });
           const data = await res.json();
           if (data.transcript) {
-            if (target === 'chat') {
-              setChatInput((prev) => (prev ? `${prev} ${data.transcript}` : data.transcript));
-            } else {
-              setJournalInput((prev) => (prev ? `${prev} ${data.transcript}` : data.transcript));
-            }
+            setJournalInput((prev) => (prev ? `${prev} ${data.transcript}` : data.transcript));
           }
         } catch {
-          setChatError('语音转写未能完成，请检查网络后重试。');
+          setDictateError('语音转写未能完成，请检查网络后重试。');
         }
       };
 
       mediaRecorderRef.current = recorder;
       recorder.start();
-      setTranscribingTarget(target);
+      setTranscribingTarget('journal');
     } catch {
-      setChatError('未能获取麦克风权限，请允许浏览器访问麦克风。');
-    }
-  };
-
-  const sendChatMessage = async (overrideText?: string) => {
-    const text = (overrideText ?? chatInput).trim();
-    if (!text || chatBusy) return;
-
-    setChatError('');
-    if (!overrideText) setChatInput('');
-
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      text,
-    };
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
-    setChatBusy(true);
-
-    try {
-      const hourStr = `${String(Math.floor(solarHour)).padStart(2, '0')}:00`;
-      const contextSummary = `来访行者法号「${dharmaName}」，庭院正值${season}季、${hourStr}、天气${weather}，已敲木鱼${woodfishCount}下，静坐${Math.floor(meditatedSeconds / 60)}分钟。`;
-
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          history: nextHistory.slice(1, -1).map((m) => ({ role: m.role, text: m.text })),
-          useSearch,
-          fastMode,
-          contextSummary,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '禅师正在入定，请稍候再试');
-      }
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `m-${Date.now()}`,
-          role: 'model',
-          text: data.reply,
-          sources: data.groundingSources,
-          modelUsed: data.modelUsed,
-        },
-      ]);
-    } catch (err: unknown) {
-      setChatError(err instanceof Error ? err.message : '请求未能成功');
-    } finally {
-      setChatBusy(false);
+      setDictateError('未能获取麦克风权限，请允许浏览器访问麦克风。');
     }
   };
 
@@ -466,22 +374,36 @@ export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
       <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
         <div>
           <h2 className="font-display text-lg text-[#F0ECE4]">栖云方丈室</h2>
-          <p className="text-xs text-[#9C988F]">禅师问答 · 实时语音 · 云端修行录</p>
+          <p className="text-xs text-[#9C988F]">实时松风语音 · 云端修行录</p>
         </div>
-        <button
-          onClick={onClose}
-          className="p-2 rounded-lg text-[#A8A39A] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          aria-label="关闭方丈室"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          {onStartInWorldEncounter && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onStartInWorldEncounter();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#D8B37C]/45 bg-[#211C14] hover:bg-[#2C2419] text-[11px] text-[#F0D3A0] cursor-pointer"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>殿前问对</span>
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            className="p-2 rounded-lg text-[#A8A39A] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label="关闭方丈室"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Tab Strip */}
-      <div className="grid grid-cols-3 gap-1.5 p-2.5 border-b border-white/10 bg-[#101412]">
+      <div className="grid grid-cols-2 gap-1.5 p-2.5 border-b border-white/10 bg-[#101412]">
         {[
-          { id: 'chat' as const, label: '禅师茶谈' },
-          { id: 'live' as const, label: '实时语音' },
+          { id: 'live' as const, label: '松风语音' },
           { id: 'archive' as const, label: '云端行脚' },
         ].map((item) => (
           <button
@@ -497,146 +419,6 @@ export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
           </button>
         ))}
       </div>
-
-      {/* Tab 1: Multi-Turn AI Chat + Search Grounding */}
-      {tab === 'chat' && (
-        <div className="flex-1 flex flex-col min-h-0">
-          {/* Controls bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 bg-[#151B18] text-xs">
-            <button
-              onClick={() => setUseSearch((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer ${
-                useSearch
-                  ? 'border-[#D8B37C]/50 bg-[#D8B37C]/15 text-[#E8C892]'
-                  : 'border-white/10 bg-white/5 text-[#A8A39A] hover:text-white'
-              }`}
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{useSearch ? '联网检索已启' : '联网检索'}</span>
-            </button>
-
-            <button
-              onClick={() => setFastMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer ${
-                fastMode
-                  ? 'border-[#5B8C7A]/60 bg-[#5B8C7A]/20 text-[#9FD0BE]'
-                  : 'border-white/10 bg-white/5 text-[#A8A39A] hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{fastMode ? '速答模式' : '深思禅意'}</span>
-            </button>
-          </div>
-
-          {/* Messages */}
-          <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
-              >
-                <div
-                  className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
-                    m.role === 'user'
-                      ? 'bg-[#2C463C] text-[#F4F1EA]'
-                      : 'bg-[#1B221E] border border-white/10 text-[#EAE6DF]'
-                  }`}
-                >
-                  {m.text}
-                </div>
-
-                {m.sources && m.sources.length > 0 && (
-                  <div className="mt-1.5 max-w-[88%] space-y-1">
-                    <div className="text-[11px] text-[#9C988F]">检索参考：</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {m.sources.slice(0, 4).map((src, i) => (
-                        <a
-                          key={i}
-                          href={src.uri}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] text-[#8BB8A6] underline underline-offset-2 hover:text-white truncate max-w-[200px]"
-                        >
-                          {src.title}
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-
-            {chatBusy && (
-              <div className="text-xs text-[#9C988F] px-1">
-                栖云禅师正在烹茶思索...
-              </div>
-            )}
-
-            {chatError && (
-              <div className="text-xs text-[#E5988B] bg-[#3A1E1B] border border-[#E5988B]/30 rounded-lg px-3 py-2">
-                {chatError}
-              </div>
-            )}
-          </div>
-
-          {/* Quick prompts */}
-          <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto">
-            {CHAT_QUICK_PROMPTS.map((q) => (
-              <button
-                key={q}
-                onClick={() => sendChatMessage(q)}
-                className="px-2.5 py-1.5 rounded-md bg-white/5 hover:bg-white/10 text-[11px] text-[#CFCBC2] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-
-          {/* Input */}
-          <div className="p-3 border-t border-white/10 bg-[#101412] flex items-center gap-2">
-            <button
-              onClick={() => toggleDictation('chat')}
-              title="语音输入转文字"
-              className={`p-2.5 rounded-lg transition-colors shrink-0 cursor-pointer ${
-                transcribingTarget === 'chat'
-                  ? 'bg-[#C45D47] text-white'
-                  : 'bg-white/5 text-[#CFCBC2] hover:bg-white/10'
-              }`}
-            >
-              {transcribingTarget === 'chat' ? (
-                <MicOff className="w-4 h-4" />
-              ) : (
-                <Mic className="w-4 h-4" />
-              )}
-            </button>
-
-            <input
-              type="text"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  sendChatMessage();
-                }
-              }}
-              placeholder={
-                transcribingTarget === 'chat' ? '正在聆听语音，再点停止...' : '向禅师请教或检索静修地...'
-              }
-              className="flex-1 bg-[#1B221E] border border-white/10 rounded-lg px-3 py-2 text-sm text-[#EAE6DF] placeholder:text-[#7E7B73] focus:outline-none focus:border-[#5B8C7A]"
-            />
-
-            <button
-              onClick={() => sendChatMessage()}
-              disabled={chatBusy || !chatInput.trim()}
-              className="p-2.5 rounded-lg bg-[#5B8C7A] text-white hover:bg-[#4E7A6A] disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
-              aria-label="发送"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Tab 2: Gemini Live Real-Time Voice Conversation */}
       {tab === 'live' && (
@@ -970,7 +752,7 @@ export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[#EAE6DF]">记一笔今日禅思</span>
               <button
-                onClick={() => toggleDictation('journal')}
+                onClick={toggleDictation}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs cursor-pointer ${
                   transcribingTarget === 'journal'
                     ? 'bg-[#C45D47] text-white'
@@ -985,6 +767,9 @@ export const ZenMasterDrawer: React.FC<ZenMasterDrawerProps> = ({
                 <span>{transcribingTarget === 'journal' ? '停止录音' : '语音记禅'}</span>
               </button>
             </div>
+            {dictateError && (
+              <p className="text-[11px] text-[#E5988B]">{dictateError}</p>
+            )}
             <textarea
               rows={3}
               maxLength={320}

@@ -100,6 +100,37 @@ async function startServer() {
     }
   });
 
+  // ---- Gemini Helper with Retry & Timeout ----
+  async function generateWithTimeoutAndRetry(
+    params: Parameters<typeof ai.models.generateContent>[0],
+    timeoutMs = 28000,
+    maxRetries = 1
+  ) {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return await Promise.race([
+          ai.models.generateContent(params),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error('禅院灵感连接超时，请稍后再试')),
+              timeoutMs
+            )
+          ),
+        ]);
+      } catch (err: unknown) {
+        lastError = err;
+        const status = (err as { status?: number })?.status;
+        const isClientFatal = status === 400 || status === 401 || status === 403 || status === 404 || status === 429;
+        if (isClientFatal || attempt >= maxRetries) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  }
+
   // ---- Gemini Multi-Turn Chat & Search Grounding (Free-tier models) ----
   app.post('/api/ai/chat', async (req, res) => {
     try {
@@ -109,7 +140,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Missing chat message' });
       }
 
-      const model = fastMode && !useSearch ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+      const primaryModel = useSearch ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite';
       const systemText = contextSummary
         ? `${ZEN_MASTER_SYSTEM_INSTRUCTION}\n\n当前来访客僧的实时庭院境况：${contextSummary}`
         : ZEN_MASTER_SYSTEM_INSTRUCTION;
@@ -128,14 +159,48 @@ async function startServer() {
         { role: 'user', parts: [{ text: message }] },
       ];
 
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction: systemText,
-          ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
-        },
-      });
+      let modelUsed = primaryModel;
+      let response;
+      try {
+        response = await generateWithTimeoutAndRetry(
+          {
+            model: primaryModel,
+            contents,
+            config: {
+              thinkingConfig: {
+                thinkingLevel:
+                  primaryModel === 'gemini-3.1-flash-lite'
+                    ? ThinkingLevel.MINIMAL
+                    : ThinkingLevel.LOW,
+              },
+              systemInstruction: systemText,
+              ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
+            },
+          },
+          useSearch ? 18000 : 28000,
+          useSearch ? 0 : 1
+        );
+      } catch (primaryErr: unknown) {
+        const status = (primaryErr as { status?: number })?.status;
+        const isClientFatal = status === 400 || status === 401 || status === 403;
+        if (isClientFatal || primaryModel === 'gemini-3.1-flash-lite') {
+          throw primaryErr;
+        }
+        modelUsed = 'gemini-3.1-flash-lite';
+        response = await generateWithTimeoutAndRetry(
+          {
+            model: 'gemini-3.1-flash-lite',
+            contents,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              systemInstruction: systemText,
+              ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
+            },
+          },
+          22000,
+          0
+        );
+      }
 
       const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
       const groundingSources = chunks
@@ -148,12 +213,13 @@ async function startServer() {
       res.json({
         reply: response.text ?? '山风微起，老僧正在沉思。',
         groundingSources,
-        modelUsed: model,
+        modelUsed,
       });
     } catch (error: unknown) {
       console.error('Gemini chat error:', error);
+      const status = (error as { status?: number })?.status;
       const message = error instanceof Error ? error.message : 'Gemini chat failed';
-      res.status(500).json({ error: message });
+      res.status(status && status >= 400 && status < 600 ? status : 500).json({ error: message });
     }
   });
 
@@ -186,12 +252,12 @@ async function startServer() {
         ? `来访行者「${playerName}」向你合十请教：「${String(question).slice(0, 80)}」。此时正是${seasonLabel}${solarTerm}、${shichen}（${clockStr}）、天象${weatherLabel}。请回应一句应景禅意箴言与本寺导游指引。`
         : `来访行者「${playerName}」在庭院中与你相遇并合十请教。此时正是${templeName}的${seasonLabel}${solarTerm}、${shichen}（${clockStr}）、天象${weatherLabel}。请赠一句应景禅意箴言，并推荐一处此刻最宜前往的本寺景致或修行方式。`;
 
-      const response = await Promise.race([
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+      const response = await generateWithTimeoutAndRetry(
+        {
+          model: 'gemini-3.1-flash-lite',
           contents: userPrompt,
           config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             systemInstruction,
             responseMimeType: 'application/json',
             responseSchema: {
@@ -214,27 +280,47 @@ async function startServer() {
               required: ['maxim', 'guidance', 'suggestedAction'],
             },
           },
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('禅院灵感连接超时，请稍后再试')), 12000)
-        ),
-      ]);
+        },
+        28000,
+        1
+      );
 
-      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      const rawText = (response.text ?? '{}')
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      let parsed: {
         maxim?: string;
         guidance?: string;
         suggestedAction?: string;
-      };
+      } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = {
+          maxim: rawText && !rawText.startsWith('{') ? rawText.slice(0, 80) : undefined,
+        };
+      }
+
+      const validActions = new Set(['woodfish', 'meditate', 'garden', 'lantern', 'bell', 'bowl']);
+      const suggestedAction =
+        parsed.suggestedAction && validActions.has(parsed.suggestedAction)
+          ? parsed.suggestedAction
+          : 'meditate';
 
       res.json({
         maxim: parsed.maxim || '山风过耳不停留，此刻清凉即是归处。',
         guidance: parsed.guidance || `不妨趁着${shichen}${weatherLabel}天色，去庭院蒲团静坐片刻。`,
-        suggestedAction: parsed.suggestedAction || 'meditate',
+        suggestedAction,
       });
     } catch (error: unknown) {
       console.error('Gemini NPC consult error:', error);
+      const status = (error as { status?: number })?.status;
       const message = error instanceof Error ? error.message : '请教未能连通禅师灵感';
-      res.status(500).json({ error: message });
+      res.status(status && status >= 400 && status < 600 ? status : 500).json({ error: message });
     }
   });
 

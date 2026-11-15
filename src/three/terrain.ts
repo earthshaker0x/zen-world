@@ -1,78 +1,97 @@
 import * as THREE from 'three';
 
 /**
- * Macroscopic 200m x 200m Chinese mountain valley heightfield.
+ * Macroscopic 520m x 520m Chinese mountain valley heightfield (6x expanded monastery complex).
  * Every structure, tree, bridge, and actor queries this analytical function
  * so nothing ever floats above or sinks beneath the terrain.
  */
 export function getTerrainHeight(x: number, z: number): number {
-  // Flat stepped terraces for the temple complex
-  // 1. Upper Mahavira Terrace (大雄宝殿台基): x in [-16, 16], z in [-20, 2]
-  if (Math.abs(x) <= 16 && z >= -20 && z <= 2) {
+  // 1. Upper Mahavira Terrace (大雄宝殿崇台): x in [-46, 46], z in [-64, -12]
+  if (Math.abs(x) <= 46 && z >= -64 && z <= -12) {
+    return 7.6;
+  }
+
+  // Upper Imperial Dragon Stairway connecting central courtyard (z=-2, y=4.8) to upper terrace (z=-12, y=7.6)
+  if (Math.abs(x) <= 10.5 && z > -12 && z < -2) {
+    const t = (-2 - z) / 10;
+    return 4.8 + t * 2.8;
+  }
+
+  // 2. Central Grand Courtyard & East/West Cloister Precinct (中庭大广场): x in [-68, 68], z in [-12, 34]
+  if (Math.abs(x) <= 68 && z >= -12 && z <= 34) {
+    // Carve expansive lotus pond basin on east courtyard: center (31, 10), radii (11.5, 9.2)
+    const pondDist = Math.hypot((x - 31) / 11.5, (z - 10) / 9.2);
+    if (pondDist < 1) {
+      return 4.8 - (1 - pondDist * pondDist) * 1.65;
+    }
     return 4.8;
   }
 
-  // Upper staircase connecting middle courtyard (z=8, y=2.8) to upper terrace (z=2, y=4.8)
-  if (Math.abs(x) <= 5.5 && z > 2 && z < 8) {
-    const t = (8 - z) / 6;
-    return 2.8 + t * 2.0;
+  // Middle Ceremonial Steps connecting forecourt (z=40, y=3.2) to central courtyard (z=34, y=4.8)
+  if (Math.abs(x) <= 9.5 && z > 34 && z < 40) {
+    const t = (40 - z) / 6;
+    return 3.2 + t * 1.6;
   }
 
-  // 2. Middle Courtyard Plaza (中庭广场): x in [-26, 26], z in [2, 26]
-  if (Math.abs(x) <= 26 && z >= 2 && z <= 26) {
-    // Carve lotus pond basin on east courtyard: center (15, 14), radius ~7.2
-    const pondDist = Math.hypot((x - 15) / 7.2, (z - 14) / 6.2);
-    if (pondDist < 1) {
-      return 2.8 - (1 - pondDist * pondDist) * 1.35;
-    }
-    return 2.8;
+  // 3. Forecourt Bell & Drum Plaza (前庭钟鼓广场): x in [-54, 54], z in [40, 66]
+  if (Math.abs(x) <= 54 && z >= 40 && z <= 66) {
+    return 3.2;
   }
 
-  // Lower pilgrimage stairs connecting approach (z=36, y=0.4) to middle courtyard (z=26, y=2.8)
-  if (Math.abs(x) <= 5.5 && z > 26 && z < 36) {
-    const t = (36 - z) / 10;
-    return 0.4 + t * 2.4;
+  // Lower 24-Step Pilgrimage Stairway connecting outer approach (z=90, y=0.4) to forecourt (z=66, y=3.2)
+  if (Math.abs(x) <= 10.5 && z > 66 && z < 90) {
+    const t = (90 - z) / 24;
+    return 0.4 + t * 2.8;
   }
 
-  // 3. Mountain Gate Approach (山门道): x in [-10, 10], z in [36, 56]
-  if (Math.abs(x) <= 10 && z >= 36 && z <= 56) {
+  // 4. Outer Mountain Gate Avenue (山门御道): x in [-18, 18], z in [90, 124]
+  if (Math.abs(x) <= 18 && z >= 90 && z <= 124) {
     return 0.4;
   }
 
-  // 4. Cliffside Meditation Overlook (观云亭): center (-24, -6), radius 6.5
-  const cliffDist = Math.hypot(x + 24, z + 6);
-  if (cliffDist < 6.5) {
-    return 5.4;
+  // 5. West Cliffside Singing Bowl Overlook (西崖观云台): center (-58, -24), radius 10.5
+  const cliffDist = Math.hypot(x + 58, z + 24);
+  if (cliffDist < 10.5) {
+    return 8.8;
+  }
+  // Connecting West Stone Ridge Path from (-46, -20) to (-58, -24)
+  if (x <= -40 && x >= -60 && Math.abs(z + 22) <= 4.2) {
+    const t = THREE.MathUtils.clamp((-40 - x) / 18, 0, 1);
+    return 7.6 + t * 1.2;
   }
 
-  // 5. East Sanctuary Overlook (塔院 / 听雨茶亭): center (20, -5), radius 6.2
-  const eastDist = Math.hypot(x - 20, z + 5);
-  if (eastDist < 6.2) {
-    return 4.9;
+  // 6. East Sanctuary Pagoda/Tea Overlook (东岭塔茶台): center (56, -22), radius 10.5
+  const eastDist = Math.hypot(x - 56, z + 22);
+  if (eastDist < 10.5) {
+    return 8.2;
+  }
+  if (x >= 40 && x <= 58 && Math.abs(z + 22) <= 4.2) {
+    const t = THREE.MathUtils.clamp((x - 40) / 16, 0, 1);
+    return 7.6 + t * 0.6;
   }
 
-  // Surrounding rolling mountain ridges & deep valley floor
+  // 7. Surrounding Rolling Mountain Ridges & Deep Valley Floor
   const distFromCenter = Math.hypot(x, z);
-  const valleySlope = Math.max(0, (distFromCenter - 30) * 0.14);
+  const valleySlope = Math.max(0, (distFromCenter - 78) * 0.11);
   const ridge =
-    Math.sin(x * 0.055) * Math.cos(z * 0.05) * 4.2 +
-    Math.sin(x * 0.12 + z * 0.09) * 1.4;
+    Math.sin(x * 0.026) * Math.cos(z * 0.024) * 7.5 +
+    Math.sin(x * 0.06 + z * 0.045) * 2.4;
 
-  // Back mountain peak rises behind the temple (z < -24)
-  const backPeak = z < -22 ? Math.pow((-22 - z) * 0.08, 1.35) * 9.5 : 0;
+  // Back mountain range rises behind the sanctuary (z < -68)
+  const backPeak = z < -66 ? Math.pow((-66 - z) * 0.04, 1.35) * 16.0 : 0;
 
-  // Front valley drops gently below the mountain gate (z > 56)
-  const frontDrop = z > 54 ? -(z - 54) * 0.16 : 0;
+  // Front valley drops gently below the outer mountain gate (z > 124)
+  const frontDrop = z > 122 ? -(z - 122) * 0.12 : 0;
 
-  const base = 1.6 + valleySlope + ridge + backPeak + frontDrop;
+  const base = 2.4 + valleySlope + ridge + backPeak + frontDrop;
 
-  // Smooth blend near courtyard edges
-  const courtyardMaskX = Math.max(0, Math.abs(x) - 26);
-  const courtyardMaskZ = z < -20 ? -20 - z : z > 36 ? z - 36 : 0;
+  // Smooth blend near sanctuary terrace edges
+  const courtyardMaskX = Math.max(0, Math.abs(x) - 68);
+  const courtyardMaskZ = z < -64 ? -64 - z : z > 66 ? z - 66 : 0;
   const edgeDist = Math.hypot(courtyardMaskX, courtyardMaskZ);
-  const blend = THREE.MathUtils.smoothstep(edgeDist, 0, 10);
+  const blend = THREE.MathUtils.smoothstep(edgeDist, 0, 18);
 
-  return THREE.MathUtils.lerp(2.4, base, blend);
+  return THREE.MathUtils.lerp(4.2, base, blend);
 }
 
 /**

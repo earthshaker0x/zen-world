@@ -321,6 +321,153 @@ export function createMountainGate(mats: TempleMaterials): THREE.Group {
 }
 
 /**
+ * Walk-through Hall of Heavenly Kings (天王山门殿) with open central archway
+ */
+export function createTianwangGateHall(mats: TempleMaterials): THREE.Group {
+  const group = new THREE.Group();
+
+  // Left & Right stone plinth wings (leaving |x| <= 4.3 open for central stone passage)
+  [-9.0, 9.0].forEach((wx) => {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.85, 8.2), mats.stone);
+    base.position.set(wx, 0.425, 0);
+    base.receiveShadow = true;
+    base.castShadow = true;
+    group.add(base);
+
+    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(7.6, 4.4, 6.4), mats.agedTimber);
+    sideWall.position.set(wx, 0.85 + 2.2, 0);
+    sideWall.castShadow = true;
+    sideWall.receiveShadow = true;
+    group.add(sideWall);
+
+    const win = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.0, 6.52), mats.paperGlow);
+    win.position.set(wx, 3.0, 0);
+    group.add(win);
+  });
+
+  // Grand colonnade pillars spanning across wings & archway
+  const pillarGeo = new THREE.CylinderGeometry(0.24, 0.27, 4.8, 12);
+  const plinthGeo = new THREE.CylinderGeometry(0.36, 0.4, 0.24, 10);
+  [-13.0, -4.6, 4.6, 13.0].forEach((px) => {
+    [-3.6, 3.6].forEach((pz) => {
+      const plinth = new THREE.Mesh(plinthGeo, mats.stone);
+      plinth.position.set(px, Math.abs(px) < 5 ? 0.12 : 0.97, pz);
+      group.add(plinth);
+
+      const pillar = new THREE.Mesh(pillarGeo, mats.lacquerWood);
+      pillar.position.set(px, 2.75, pz);
+      pillar.castShadow = true;
+      group.add(pillar);
+    });
+  });
+
+  // Overhead lintel beam & plaque above open central archway
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(27.2, 0.75, 7.6), mats.agedTimber);
+  beam.position.set(0, 5.45, 0);
+  beam.castShadow = true;
+  group.add(beam);
+
+  const plaque = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.05, 0.2), mats.goldTrim);
+  plaque.position.set(0, 5.3, 4.0);
+  group.add(plaque);
+
+  const roof = buildChineseRoof(30.5, 11.2, 3.4, mats);
+  roof.position.y = 5.8;
+  group.add(roof);
+
+  return group;
+}
+
+/**
+ * Symmetrical Eastern Drum Pavilion (东鼓楼) matching Western Bell Pavilion
+ */
+export function createDrumPavilion(mats: TempleMaterials): THREE.Group {
+  const group = new THREE.Group();
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.0, 0.75, 8), mats.stone);
+  base.position.y = 0.375;
+  base.receiveShadow = true;
+  group.add(base);
+
+  const pillarGeo = new THREE.CylinderGeometry(0.18, 0.2, 4.1, 10);
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const p = new THREE.Mesh(pillarGeo, mats.lacquerWood);
+    p.position.set(Math.cos(ang) * 2.3, 0.75 + 2.05, Math.sin(ang) * 2.3);
+    p.castShadow = true;
+    group.add(p);
+  }
+
+  const roof = buildChineseRoof(6.5, 6.5, 2.2, mats);
+  roof.position.y = 4.75;
+  group.add(roof);
+
+  // Carved timber drum cradle & ceremonial temple drum
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 0.9), mats.agedTimber);
+  stand.position.y = 1.3;
+  group.add(stand);
+
+  const drumBody = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 1.25, 20), mats.lacquerWood);
+  drumBody.rotation.z = Math.PI / 2;
+  drumBody.position.y = 2.3;
+  drumBody.castShadow = true;
+  group.add(drumBody);
+
+  const drumHeadGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 20);
+  const drumHead = new THREE.Mesh(drumHeadGeo, mats.sand);
+  drumHead.rotation.z = Math.PI / 2;
+  drumHead.position.y = 2.3;
+  group.add(drumHead);
+
+  addContactShadow(group, mats.contactShadow, 3.8);
+  return group;
+}
+
+/**
+ * Covered Monastery Cloister Corridor (禅林长廊) flanking central courtyard
+ */
+export function createCloisterCorridor(
+  mats: TempleMaterials,
+  length = 44
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.45, length), mats.stone);
+  plinth.position.y = 0.225;
+  plinth.receiveShadow = true;
+  group.add(plinth);
+
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, length - 1.0), mats.agedTimber);
+  backWall.position.set(-1.5, 0.45 + 1.8, 0);
+  backWall.castShadow = true;
+  backWall.receiveShadow = true;
+  group.add(backWall);
+
+  const bayCount = Math.max(4, Math.round(length / 5.5));
+  const pillarGeo = new THREE.CylinderGeometry(0.14, 0.16, 3.6, 10);
+  for (let i = 0; i <= bayCount; i++) {
+    const z = -length / 2 + 1.2 + (i / bayCount) * (length - 2.4);
+    const p = new THREE.Mesh(pillarGeo, mats.lacquerWood);
+    p.position.set(1.4, 0.45 + 1.8, z);
+    p.castShadow = true;
+    group.add(p);
+
+    if (i % 2 === 1) {
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), mats.paperGlow);
+      lantern.scale.set(1, 1.25, 1);
+      lantern.position.set(1.4, 3.55, z);
+      group.add(lantern);
+    }
+  }
+
+  const roof = buildChineseRoof(4.8, length + 1.8, 1.5, mats);
+  roof.position.y = 4.05;
+  group.add(roof);
+
+  return group;
+}
+
+/**
  * Composite Bell Pavilion with swinging LatheGeometry bronze bell (钟楼)
  */
 export function createBellPavilion(mats: TempleMaterials): {
@@ -1179,22 +1326,22 @@ export function createMountainForest(parent: THREE.Object3D): {
     return (seed - 1) / 2147483646;
   };
 
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 420; i++) {
     const angle = rand() * Math.PI * 2;
-    const dist = 26 + rand() * 58;
+    const dist = 66 + rand() * 145;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
 
-    // Keep main pilgrimage path, courtyard, and east/west landmark zones open
-    if (Math.abs(x) < 12 && z > -20 && z < 58) continue;
-    if (Math.abs(x) < 27 && z >= 0 && z <= 27) continue;
-    if (Math.hypot(x + 24, z + 6) < 7) continue;
-    if (Math.hypot(x - 20, z + 5) < 7.5) continue;
+    // Keep expanded 6x monastery terraces, avenues, and cliffside overlooks open
+    if (Math.abs(x) < 21 && z >= 60 && z < 132) continue;
+    if (Math.abs(x) < 71 && z >= -66 && z <= 68) continue;
+    if (Math.hypot(x + 58, z + 24) < 13.5) continue;
+    if (Math.hypot(x - 56, z + 22) < 13.5) continue;
 
     positions.push({
       x,
       z,
-      scale: 0.85 + rand() * 0.45,
+      scale: 0.95 + rand() * 0.65,
       rot: rand() * Math.PI * 2,
     });
   }
@@ -1400,21 +1547,21 @@ export function createBambooGrove(parent: THREE.Object3D): {
     return (seed - 1) / 2147483646;
   };
 
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < 480; i++) {
     const angle = rand() * Math.PI * 2;
-    const dist = 24 + rand() * 54;
+    const dist = 64 + rand() * 140;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
 
-    if (Math.abs(x) < 12 && z > -20 && z < 58) continue;
-    if (Math.abs(x) < 27 && z >= 0 && z <= 27) continue;
-    if (Math.hypot(x + 24, z + 6) < 7) continue;
-    if (Math.hypot(x - 20, z + 5) < 7.5) continue;
+    if (Math.abs(x) < 21 && z >= 60 && z < 132) continue;
+    if (Math.abs(x) < 71 && z >= -66 && z <= 68) continue;
+    if (Math.hypot(x + 58, z + 24) < 13.5) continue;
+    if (Math.hypot(x - 56, z + 22) < 13.5) continue;
 
     positions.push({
       x,
       z,
-      scale: 0.8 + rand() * 0.55,
+      scale: 0.9 + rand() * 0.65,
       tiltX: (rand() - 0.5) * 0.08,
       tiltZ: (rand() - 0.5) * 0.08,
     });

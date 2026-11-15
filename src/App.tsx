@@ -48,6 +48,11 @@ import {
 } from './components/PracticeTrendChart';
 import { SoundscapePanel } from './components/SoundscapePanel';
 import { TempleWorld3D } from './components/TempleWorld3D';
+import {
+  EncounterSuggestedAction,
+  ZenEncounterDialog,
+  ZenEncounterState,
+} from './components/ZenEncounterDialog';
 import { ZenGardenCanvas } from './components/ZenGardenCanvas';
 import { ZenMasterDrawer } from './components/ZenMasterDrawer';
 import { evaluateZenAchievements } from './data/achievements';
@@ -65,7 +70,7 @@ import {
   getLocalDateKey,
   loadDailyPracticeProgress,
 } from './data/morningPractice';
-import { TEMPLES, TEMPLE_LIST, generateRandomNpcs } from './data/temples';
+import { TEMPLES, TEMPLE_LIST, createAbbotNpc, generateRandomNpcs } from './data/temples';
 import {
   INITIAL_LANTERNS,
   SEASON_META,
@@ -145,16 +150,9 @@ export default function App() {
   // Temple & 3D World Environment State
   const [templeId, setTempleId] = useState<TempleId>('pinewind');
   const [npcs, setNpcs] = useState<NpcProfile[]>(() => generateRandomNpcs('pinewind', 5));
-  const [activeNpcDialogue, setActiveNpcDialogue] = useState<{
-    npc: NpcProfile;
-    quote: string;
-    loading: boolean;
-    maxim?: string;
-    guidance?: string;
-    suggestedAction?: 'woodfish' | 'meditate' | 'garden' | 'lantern' | 'bell' | 'bowl';
-    error?: string;
-  } | null>(null);
-  const [npcQuestionInput, setNpcQuestionInput] = useState('');
+  const [activeEncounter, setActiveEncounter] = useState<ZenEncounterState | null>(
+    null
+  );
   const npcConsultSeqRef = useRef(0);
   const [templeMenuOpen, setTempleMenuOpen] = useState(false);
 
@@ -222,7 +220,7 @@ export default function App() {
   const [morningPanelOpen, setMorningPanelOpen] = useState(false);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'chat' | 'live' | 'archive'>('chat');
+  const [drawerTab, setDrawerTab] = useState<'live' | 'archive'>('live');
   const [toastText, setToastText] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -533,7 +531,7 @@ export default function App() {
       setSolarHour(cfg.defaultHour);
       setSoundLayers(SEASON_META[cfg.defaultSeason].defaultSound);
       setNpcs(generateRandomNpcs(nextId, 5));
-      setActiveNpcDialogue(null);
+      setActiveEncounter(null);
       setTempleMenuOpen(false);
       setDailyPractice((prev) => {
         const cur = ensureTodayProgress(prev);
@@ -552,9 +550,9 @@ export default function App() {
   const handleRerollNpcs = useCallback(() => {
     const fresh = generateRandomNpcs(templeId, 5);
     setNpcs(fresh);
-    setActiveNpcDialogue(null);
+    setActiveEncounter(null);
     zenAudio.playWindChime(0.5);
-    showToast(`山门迎新：${fresh.length} 位行者已入驻${TEMPLES[templeId].name}`);
+    showToast(`山门迎新：${fresh.length} 位师徒行者已入驻${TEMPLES[templeId].name}`);
   }, [templeId, showToast]);
 
   const consultNpcWithGemini = useCallback(
@@ -566,18 +564,35 @@ export default function App() {
       const shichenStr = getShichenLabel(solarHour);
       const clockStr = formatHourClock(solarHour);
 
-      setActiveNpcDialogue((prev) => ({
-        npc,
-        quote: fallbackQuote,
-        maxim: prev?.npc.id === npc.id ? prev.maxim : undefined,
-        guidance: prev?.npc.id === npc.id ? prev.guidance : undefined,
-        suggestedAction: prev?.npc.id === npc.id ? prev.suggestedAction : undefined,
-        loading: true,
-        error: undefined,
-      }));
+      setActiveEncounter((prev) => {
+        const sameNpc = prev && prev.npc.id === npc.id;
+        const baseTurns = sameNpc ? [...prev.turns] : [];
+        if (customQuestion) {
+          baseTurns.push({
+            id: `p-${Date.now()}`,
+            speaker: 'player',
+            name: dharmaName,
+            text: customQuestion,
+          });
+        } else if (baseTurns.length === 0) {
+          baseTurns.push({
+            id: `n-init-${Date.now()}`,
+            speaker: 'npc',
+            name: npc.name,
+            text: fallbackQuote,
+          });
+        }
+        return {
+          npc,
+          turns: baseTurns,
+          suggestedAction: sameNpc ? prev.suggestedAction : undefined,
+          loading: true,
+          error: undefined,
+        };
+      });
 
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 45000);
       try {
         const res = await fetch('/api/ai/npc-consult', {
           method: 'POST',
@@ -602,28 +617,54 @@ export default function App() {
         const data = await res.json();
         if (npcConsultSeqRef.current !== seq) return;
         if (!res.ok) {
-          throw new Error(data.error || '一时云雾遮山，未能听清行者语意');
+          throw new Error(data.error || '一时云雾遮山，未能听清禅语');
         }
-        setActiveNpcDialogue({
-          npc,
-          quote: fallbackQuote,
-          loading: false,
-          maxim: data.maxim,
-          guidance: data.guidance,
-          suggestedAction: data.suggestedAction,
+        setActiveEncounter((prev) => {
+          const base =
+            prev && prev.npc.id === npc.id
+              ? prev.turns.filter((t) => !t.id.startsWith('n-init-'))
+              : [];
+          return {
+            npc,
+            turns: [
+              ...base,
+              {
+                id: `n-${Date.now()}`,
+                speaker: 'npc',
+                name: npc.name,
+                text: data.maxim || fallbackQuote,
+                guidance: data.guidance,
+              },
+            ],
+            loading: false,
+            suggestedAction: data.suggestedAction as EncounterSuggestedAction | undefined,
+          };
         });
       } catch (err: unknown) {
         if (npcConsultSeqRef.current !== seq) return;
-        setActiveNpcDialogue({
-          npc,
-          quote: fallbackQuote,
-          loading: false,
-          error:
-            err instanceof Error && err.name === 'AbortError'
-              ? '山岚信号微弱，先行奉上随缘禅语'
-              : err instanceof Error
-                ? err.message
-                : '请教暂未连通，先行奉上随缘禅语',
+        setActiveEncounter((prev) => {
+          const base =
+            prev && prev.npc.id === npc.id && prev.turns.length > 0
+              ? prev.turns
+              : [
+                  {
+                    id: `n-fb-${Date.now()}`,
+                    speaker: 'npc' as const,
+                    name: npc.name,
+                    text: fallbackQuote,
+                  },
+                ];
+          return {
+            npc,
+            turns: base,
+            loading: false,
+            error:
+              err instanceof Error && err.name === 'AbortError'
+                ? '山岚信号微弱，先行奉上随缘禅语'
+                : err instanceof Error
+                  ? err.message
+                  : '请教暂未连通，先行奉上随缘禅语',
+          };
         });
       } finally {
         window.clearTimeout(timeoutId);
@@ -635,7 +676,10 @@ export default function App() {
   const handleNpcInteract = useCallback(
     (npc: NpcProfile, quote: string) => {
       zenAudio.playWindChime(0.55);
-      setNpcQuestionInput('');
+      setDrawerOpen(false);
+      setActiveModal('none');
+      setTempleMenuOpen(false);
+      setMorningPanelOpen(false);
       setDailyPractice((prev) => {
         const cur = ensureTodayProgress(prev);
         if (cur.npcConsultsToday === 0) {
@@ -649,6 +693,127 @@ export default function App() {
       void consultNpcWithGemini(npc, quote);
     },
     [consultNpcWithGemini, ensureTodayProgress]
+  );
+
+  const startZenMasterEncounter = useCallback(() => {
+    const abbot =
+      npcs.find((n) => n.id.startsWith('abbot-')) || createAbbotNpc(templeId);
+    const quote =
+      abbot.quotes[Math.floor(Math.random() * abbot.quotes.length)] ||
+      '山风正好，远道而来，且站定片刻。';
+    handleNpcInteract(abbot, quote);
+  }, [npcs, templeId, handleNpcInteract]);
+
+  const handleSelectEncounterInquiry = useCallback(
+    async (
+      kind: 'heart' | 'scenery' | 'practice' | 'lore' | 'custom',
+      promptText: string,
+      useSearch = false
+    ) => {
+      if (!activeEncounter || activeEncounter.loading) return;
+      const npc = activeEncounter.npc;
+
+      if (kind === 'scenery') {
+        void consultNpcWithGemini(
+          npc,
+          npc.quotes[0] || '山风过耳，万物皆是静观处。',
+          promptText
+        );
+        return;
+      }
+
+      const seq = ++npcConsultSeqRef.current;
+      const tMeta = TEMPLES[templeId];
+      const sMeta = SEASON_META[season];
+      const wLabel = WEATHER_META[weather].label;
+      const shichenStr = getShichenLabel(solarHour);
+      const clockStr = formatHourClock(solarHour);
+
+      const historyPayload = activeEncounter.turns.slice(-10).map((t) => ({
+        role: t.speaker === 'player' ? 'user' : 'model',
+        text: t.text,
+      }));
+
+      setActiveEncounter((prev) =>
+        prev
+          ? {
+              ...prev,
+              turns: [
+                ...prev.turns,
+                {
+                  id: `p-${Date.now()}`,
+                  speaker: 'player',
+                  name: dharmaName,
+                  text: promptText,
+                },
+              ],
+              loading: true,
+              error: undefined,
+            }
+          : null
+      );
+
+      try {
+        const contextSummary = `你此刻正以「${tMeta.name}」的「${npc.title} · ${npc.name}」身份与来访修行者「${dharmaName}」面对面交谈。院内正值${sMeta.label}${sMeta.solarTerm}、${shichenStr}（${clockStr}）、天象${wLabel}，对方已敲木鱼${woodfishCount}声、静坐${Math.floor(meditatedSeconds / 60)}分钟。请以两人面对面交谈的口吻作答，精炼温润（90至180字），避免现代客服腔。`;
+
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: promptText,
+            history: historyPayload,
+            useSearch,
+            fastMode: false,
+            contextSummary,
+          }),
+        });
+        const data = await res.json();
+        if (npcConsultSeqRef.current !== seq) return;
+        if (!res.ok) {
+          throw new Error(data.error || '禅师正凝神沉思，请稍候再问');
+        }
+        setActiveEncounter((prev) =>
+          prev
+            ? {
+                ...prev,
+                turns: [
+                  ...prev.turns,
+                  {
+                    id: `n-${Date.now()}`,
+                    speaker: 'npc',
+                    name: npc.name,
+                    text: data.reply,
+                    sources: data.groundingSources,
+                  },
+                ],
+                loading: false,
+              }
+            : null
+        );
+      } catch (err: unknown) {
+        if (npcConsultSeqRef.current !== seq) return;
+        setActiveEncounter((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                error: err instanceof Error ? err.message : '问对未能连通',
+              }
+            : null
+        );
+      }
+    },
+    [
+      activeEncounter,
+      consultNpcWithGemini,
+      templeId,
+      season,
+      weather,
+      solarHour,
+      dharmaName,
+      woodfishCount,
+      meditatedSeconds,
+    ]
   );
 
   // Instrument & World Hotspot Interactions
@@ -749,7 +914,7 @@ export default function App() {
         setDrawerOpen(false);
         setTempleMenuOpen(false);
         setMorningPanelOpen(false);
-        setActiveNpcDialogue(null);
+        setActiveEncounter(null);
         setCourtyardMode('stroll');
       }
     };
@@ -999,8 +1164,8 @@ export default function App() {
               dharmaName,
               wishText: text,
               season,
-              posX: 15,
-              posZ: 14,
+              posX: 31,
+              posZ: 10,
             }),
           }),
           saveFirestoreLantern({
@@ -1040,6 +1205,7 @@ export default function App() {
             playerName={dharmaName}
             playerSubtitle={authUser ? userDisplayName : '山中行者'}
             npcs={npcs}
+            activeDialogueNpcId={activeEncounter?.npc.id ?? null}
             season={season}
             solarHour={solarHour}
             weather={weather}
@@ -1426,14 +1592,16 @@ export default function App() {
                 </button>
 
                 <button
-                  onClick={() => {
-                    setDrawerTab('chat');
-                    setDrawerOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121714]/92 hover:bg-[#1B221E] px-3 py-2 text-xs text-[#EAE6DF] transition-colors cursor-pointer"
+                  type="button"
+                  onClick={startZenMasterEncounter}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors cursor-pointer ${
+                    activeEncounter?.npc.id.startsWith('abbot-')
+                      ? 'border-[#D8B37C]/65 bg-[#262016] text-[#F5D9A0]'
+                      : 'border-white/10 bg-[#121714]/92 hover:bg-[#1B221E] text-[#EAE6DF]'
+                  }`}
                 >
                   <MessageCircle className="w-3.5 h-3.5 text-[#D8B37C]" />
-                  <span>禅师茶谈</span>
+                  <span>禅师问对</span>
                 </button>
 
                 <button
@@ -1506,162 +1674,56 @@ export default function App() {
             </div>
           )}
 
-          {/* NPC Dialogue Card with Gemini Contextual 请教 Guidance */}
-          {activeNpcDialogue && !hudHidden && (
-            <div className="fixed bottom-20 left-4 z-20 w-[calc(100vw-2rem)] max-w-md rounded-xl border border-[#D8B37C]/40 bg-[#121714]/96 p-4 shadow-2xl space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-display text-sm text-[#F4F1EA]">
-                    {activeNpcDialogue.npc.name}
-                  </span>
-                  <span className="text-[11px] rounded px-1.5 py-0.5 bg-[#D8B37C]/15 text-[#D8B37C] border border-[#D8B37C]/30">
-                    {activeNpcDialogue.npc.title}
-                  </span>
-                  <span className="text-[10px] text-[#8BB8A6]">
-                    {templeMeta.name} · {seasonMeta.label} · {shichen}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveNpcDialogue(null)}
-                  className="p-1 rounded text-[#9C988F] hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {activeNpcDialogue.loading ? (
-                <div className="space-y-2 py-1">
-                  <div className="flex items-center gap-2 text-xs text-[#D8B37C]">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{activeNpcDialogue.npc.name}正观山色时辰，拟定应景禅语...</span>
-                  </div>
-                  <p className="text-xs text-[#9C988F] leading-relaxed">
-                    「{activeNpcDialogue.quote}」
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <p className="text-xs sm:text-[13px] text-[#F0ECE4] leading-relaxed">
-                    「{activeNpcDialogue.maxim || activeNpcDialogue.quote}」
-                  </p>
-
-                  {activeNpcDialogue.guidance && (
-                    <div className="rounded-lg border border-[#5B8C7A]/35 bg-[#17221D] px-3 py-2 text-[11px] text-[#B7DDD0] leading-relaxed">
-                      <span className="text-[#D8B37C] font-medium mr-1">山门指引：</span>
-                      {activeNpcDialogue.guidance}
-                    </div>
-                  )}
-
-                  {activeNpcDialogue.error && (
-                    <p className="text-[11px] text-[#D89B8C]">
-                      {activeNpcDialogue.error}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Quick 请教 Form */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const q = npcQuestionInput.trim();
-                  if (!q || activeNpcDialogue.loading) return;
-                  setNpcQuestionInput('');
-                  void consultNpcWithGemini(
-                    activeNpcDialogue.npc,
-                    activeNpcDialogue.quote,
-                    q
-                  );
-                }}
-                className="flex items-center gap-1.5 pt-1"
-              >
-                <input
-                  type="text"
-                  maxLength={60}
-                  value={npcQuestionInput}
-                  onChange={(e) => setNpcQuestionInput(e.target.value)}
-                  placeholder={`向${activeNpcDialogue.npc.name}请教景致或心境...`}
-                  className="flex-1 rounded-md border border-white/10 bg-[#181F1B] px-2.5 py-1.5 text-xs text-[#EAE6DF] placeholder:text-[#7E7B73] focus:outline-none focus:border-[#5B8C7A]"
-                />
-                <button
-                  type="submit"
-                  disabled={activeNpcDialogue.loading || !npcQuestionInput.trim()}
-                  className="px-2.5 py-1.5 rounded-md bg-[#2A3731] hover:bg-[#35463E] disabled:opacity-40 text-[11px] text-[#E8C892] border border-[#D8B37C]/30 cursor-pointer shrink-0"
-                >
-                  请教
-                </button>
-              </form>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={activeNpcDialogue.loading}
-                    onClick={() =>
-                      consultNpcWithGemini(
-                        activeNpcDialogue.npc,
-                        activeNpcDialogue.quote
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 disabled:opacity-40 text-[11px] text-[#CFCBC2] cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3 text-[#D8B37C]" />
-                    <span>再请教一偈</span>
-                  </button>
-
-                  {activeNpcDialogue.suggestedAction && !activeNpcDialogue.loading && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const act = activeNpcDialogue.suggestedAction!;
-                        if (act === 'woodfish') strikeWoodfish();
-                        else if (act === 'bell') strikeBell();
-                        else if (act === 'bowl') strikeBowl();
-                        else if (act === 'garden') {
-                          setCourtyardMode('garden');
-                          setActiveModal('garden');
-                        } else if (act === 'meditate') {
-                          setCourtyardMode('meditate');
-                          setActiveModal('meditate');
-                        } else if (act === 'lantern') {
-                          setActiveModal('lantern');
-                        }
-                        setActiveNpcDialogue(null);
-                      }}
-                      className="px-2.5 py-1 rounded-md bg-[#D8B37C]/15 hover:bg-[#D8B37C]/25 border border-[#D8B37C]/35 text-[11px] text-[#F0D3A0] cursor-pointer"
-                    >
-                      {activeNpcDialogue.suggestedAction === 'woodfish'
-                        ? '前往敲木鱼'
-                        : activeNpcDialogue.suggestedAction === 'bell'
-                          ? '鸣响古铜钟'
-                          : activeNpcDialogue.suggestedAction === 'bowl'
-                            ? '叩响颂钵'
-                            : activeNpcDialogue.suggestedAction === 'garden'
-                              ? '步入枯山水'
-                              : activeNpcDialogue.suggestedAction === 'lantern'
-                                ? '荷塘放莲灯'
-                                : '大殿蒲团静坐'}
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    bowMonk();
-                    setActiveNpcDialogue(null);
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-[#5B8C7A] hover:bg-[#4E7A6A] text-[11px] text-white cursor-pointer"
-                >
-                  合十回礼
-                </button>
-              </div>
-            </div>
+          {/* AAA Two-Person RPG Encounter Dialogue Frame */}
+          {activeEncounter && !hudHidden && (
+            <ZenEncounterDialog
+              encounter={activeEncounter}
+              playerName={dharmaName}
+              realmTitle={daoXingRealm.realmTitle}
+              templeName={templeMeta.name}
+              seasonLabel={seasonMeta.label}
+              shichenLabel={shichen}
+              clockStr={formatHourClock(solarHour)}
+              weatherLabel={WEATHER_META[weather].label}
+              woodfishCount={woodfishCount}
+              meditatedSeconds={meditatedSeconds}
+              onSelectInquiry={(kind, promptText, useSearch) => {
+                void handleSelectEncounterInquiry(kind, promptText, useSearch);
+              }}
+              onAcceptAction={(act) => {
+                if (act === 'woodfish') strikeWoodfish();
+                else if (act === 'bell') strikeBell();
+                else if (act === 'bowl') strikeBowl();
+                else if (act === 'garden') {
+                  setCourtyardMode('garden');
+                  setActiveModal('garden');
+                } else if (act === 'meditate') {
+                  setCourtyardMode('meditate');
+                  setActiveModal('meditate');
+                } else if (act === 'lantern') {
+                  setActiveModal('lantern');
+                }
+                setActiveEncounter(null);
+              }}
+              onOpenVoiceLive={() => {
+                setActiveEncounter(null);
+                setDrawerTab('live');
+                setDrawerOpen(true);
+              }}
+              onOpenArchive={() => {
+                setActiveEncounter(null);
+                setDrawerTab('archive');
+                setDrawerOpen(true);
+              }}
+              onDismiss={() => {
+                bowMonk();
+                setActiveEncounter(null);
+              }}
+            />
           )}
 
-          {/* Compact Collapsible Bottom Dock (<=14% height) */}
-          {!hudHidden && (
+          {/* Compact Collapsible Bottom Dock (hidden during active two-person RPG encounter) */}
+          {!hudHidden && !activeEncounter && (
             <div className="pointer-events-none fixed bottom-3 inset-x-0 z-20 flex justify-center px-3">
               <div className="pointer-events-auto max-w-5xl w-full rounded-xl border border-white/10 bg-[#121714]/93 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xl">
                 {/* 4 Seasons */}
@@ -1991,20 +2053,18 @@ export default function App() {
         </div>
       )}
 
-      {/* AI ZEN MASTER + REAL-TIME LIVE VOICE + CLOUD ARCHIVE DRAWER */}
+      {/* REAL-TIME LIVE VOICE + CLOUD ARCHIVE DRAWER */}
       <ZenMasterDrawer
         open={drawerOpen}
         initialTab={drawerTab}
         onClose={() => setDrawerOpen(false)}
+        onStartInWorldEncounter={startZenMasterEncounter}
         dharmaName={dharmaName}
         onChangeDharmaName={(next) => {
           setDharmaName(next);
           syncProgressToCloud({ nextName: next });
           showToast(`法号已更正为：${next}`);
         }}
-        season={season}
-        solarHour={solarHour}
-        weather={weather}
         woodfishCount={woodfishCount}
         meditatedSeconds={meditatedSeconds}
         daoXing={daoXing}
