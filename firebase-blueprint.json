@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private practitioner profile and mindfulness progress for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dharmaName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "woodfishCount": {
+          "type": "number"
+        },
+        "meditatedSeconds": {
+          "type": "number"
+        },
+        "preferredSeason": {
+          "type": "string",
+          "enum": ["spring", "summer", "autumn", "winter"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "dharmaName", "woodfishCount", "meditatedSeconds", "preferredSeason", "createdAt", "updatedAt"]
+    },
+    "PracticeSession": {
+      "title": "PracticeSession",
+      "description": "Individual meditation, chanting, or garden raking log belonging to a user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["meditation", "stroll", "garden", "woodfish", "fortune"]
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "season": {
+          "type": "string",
+          "enum": ["spring", "summer", "autumn", "winter"]
+        },
+        "reflection": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "kind", "durationSeconds", "season", "createdAt"]
+    },
+    "PondLantern": {
+      "title": "PondLantern",
+      "description": "Floating lotus lantern wish placed on the temple pond.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "season": {
+          "type": "string",
+          "enum": ["spring", "summer", "autumn", "winter"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["authorUid", "authorName", "text", "season", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user Dharma profile and cumulative practice counters."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PracticeSession" },
+      "description": "Owner-only practice session logs."
+    },
+    "/lanterns/{lanternId}": {
+      "schema": { "$ref": "#/entities/PondLantern" },
+      "description": "Floating pond lantern wishes authored by authenticated practitioners."
+    }
+  }
+}

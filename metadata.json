@@ -1,0 +1,6 @@
+{
+  "name": "栖云禅院 · Pinewind Zen Temple",
+  "description": "宏观写实 3D 中国风山寺禅修模拟器，融合山门登阶行禅、四季天候变化、枯山水理沙、正念呼吸引导、实时自然声景、Firebase 认证存储、Cloud SQL 修行记录与 Gemini 禅师对话及实时语音。",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
